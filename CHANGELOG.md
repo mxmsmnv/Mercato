@@ -19,6 +19,7 @@ ProcessWire module version integer: `100` = `1.0.0`, `110` = `1.1.0`, etc.
 - Preserve claimed order ownership during administrative updates and show paid orders with adjusted inventory in the All and Active fulfilment queues.
 - Preserve legacy product variant data during migration and keep the atomic variant definition authoritative afterwards.
 - Search atomic variants by SKU and export current variant definitions in product CSVs.
+- Preserve Mercato permissions and their role assignments when uninstalling the dashboard.
 
 ## [1.9.0] - 2026-11-16
 
