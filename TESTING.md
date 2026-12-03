@@ -5,6 +5,8 @@
 - The guarded ProcessWire 3.0.265 lifecycle checks a fresh install, schema-14 migration, invalid JSON and failed writes, exact preservation and hiding of legacy values, explicit removal of migrated variants, current SKU search and export, idempotent repair, uninstall preservation and reinstall.
 - The focused commerce profile checks that administrative saves preserve a claimed order's owner and reject conflicting reassignment, that orders with reserved stock already deducted appear in both All and Active fulfilment views, and that the Stripe emulator creates an idempotent Bancontact PaymentIntent in EUR and rejects unsupported orders. Provider-hosted Stripe pages require separate sandbox validation.
 - To repeat validation against the exact release artifact, run the documented guarded fresh-install command with `MERCATO_FRESH_RELEASE_ZIP` set to the locally built ZIP and `MERCATO_FRESH_COMMERCE_REGRESSION=1`.
+- Verified release runtime commit `fb32b3b`, module `191` and schema `15`, from `dist/mercato-1.9.1.zip` (SHA-256 `1207dc709dd81d08c4de80e6d1790fd4476d53b949e1a1c3c60eb6fd76c83239`) on disposable ProcessWire 3.0.265 and PHP 8.5.8. The runtime manifest, checksum, unit suite, PHP lint, dependency license and security checks passed.
+- Both webhook path forms accepted a local GET without redirect and returned 400 for an empty local POST. Account regression passed. Order-to-cash covered six orders, fourteen inventory movements and nine payment/refund events. The no-network provider emulator passed 78 assertions. The guarded runner verified removal of the temporary site and database. No live provider or merchant site was used.
 
 ## 1.9.0 atomic product option and variant field (2026-11-16)
 
