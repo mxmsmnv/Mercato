@@ -108,9 +108,9 @@ function runFreshCommand(array $command, string $cwd, array $environment = []): 
 }
 
 /** @return array{status: int, body: string} */
-function legacyInstallerRequest(string $url, array $post = []): array {
+function freshLoopbackRequest(string $url, ?array $post = null): array {
     $handle = curl_init($url);
-    if ($handle === false) throw new RuntimeException('Could not initialize the legacy ProcessWire installer request.');
+    if ($handle === false) throw new RuntimeException('Could not initialize the disposable site request.');
     curl_setopt_array($handle, [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_FOLLOWLOCATION => false,
@@ -118,15 +118,56 @@ function legacyInstallerRequest(string $url, array $post = []): array {
         CURLOPT_TIMEOUT => 60,
         CURLOPT_HTTPHEADER => ['Host: mercato-fresh.invalid'],
     ]);
-    if ($post) {
+    if ($post !== null) {
         curl_setopt($handle, CURLOPT_POST, true);
         curl_setopt($handle, CURLOPT_POSTFIELDS, http_build_query($post));
     }
     $body = curl_exec($handle);
     $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
     $error = curl_error($handle);
-    if (!is_string($body)) throw new RuntimeException('Legacy ProcessWire installer HTTP request failed: ' . $error);
+    if (!is_string($body)) throw new RuntimeException('Disposable site HTTP request failed: ' . $error);
     return ['status' => $status, 'body' => $body];
+}
+
+function verifyFreshStripeRoutes(string $siteRoot): void {
+    $listener = stream_socket_server('tcp://127.0.0.1:0');
+    if (!is_resource($listener)) throw new RuntimeException('Could not allocate a webhook smoke-test port.');
+    $address = (string) stream_socket_get_name($listener, false);
+    fclose($listener);
+    $process = proc_open(
+        [PHP_BINARY, '-S', $address, '-t', $siteRoot],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'a'], 2 => ['file', '/dev/null', 'a']],
+        $pipes,
+        $siteRoot
+    );
+    if (!is_resource($process)) throw new RuntimeException('Could not start the loopback webhook smoke-test server.');
+    try {
+        $paths = ['/api/mercato/stripe-webhook', '/api/mercato/stripe-webhook/'];
+        $deadline = microtime(true) + 5.0;
+        foreach ($paths as $path) {
+            $url = "http://{$address}{$path}";
+            while (true) {
+                try {
+                    $get = freshLoopbackRequest($url);
+                    break;
+                } catch (RuntimeException $error) {
+                    if (microtime(true) >= $deadline) throw $error;
+                    usleep(50000);
+                }
+            }
+            $post = freshLoopbackRequest($url, []);
+            if ($get['status'] !== 200
+                || (json_decode($get['body'], true)['endpoint'] ?? '') !== 'Mercato Stripe webhook'
+                || $post['status'] !== 400
+                || (json_decode($post['body'], true)['error'] ?? '') !== 'Empty or unreadable payload') {
+                throw new RuntimeException("Stripe webhook route did not handle GET and reject an empty POST at {$path} ({$get['status']}/{$post['status']}).");
+            }
+        }
+        echo "Both Stripe webhook URL forms passed loopback HTTP smoke tests.\n";
+    } finally {
+        proc_terminate($process);
+        proc_close($process);
+    }
 }
 
 function runLegacyProcessWireInstaller(string $siteRoot, array $config): void {
@@ -159,7 +200,7 @@ function runLegacyProcessWireInstaller(string $siteRoot, array $config): void {
         $deadline = microtime(true) + 5.0;
         do {
             try {
-                $response = legacyInstallerRequest($url);
+                $response = freshLoopbackRequest($url);
                 $ready = $response['status'] === 200;
             } catch (Throwable) {
                 usleep(50000);
@@ -167,12 +208,12 @@ function runLegacyProcessWireInstaller(string $siteRoot, array $config): void {
         } while (!$ready && microtime(true) < $deadline);
         if (!$ready) throw new RuntimeException('Legacy ProcessWire installer server did not become ready.');
 
-        $profile = legacyInstallerRequest($url, ['step' => '0', 'profile' => 'site-blank']);
+        $profile = freshLoopbackRequest($url, ['step' => '0', 'profile' => 'site-blank']);
         if ($profile['status'] !== 200 || !is_dir($siteRoot . '/site/install')) {
             throw new RuntimeException('Legacy ProcessWire installer did not activate the blank site profile.');
         }
 
-        $database = legacyInstallerRequest($url, [
+        $database = freshLoopbackRequest($url, [
             'step' => '4',
             'dbUser' => (string) $config['dbUser'],
             'dbName' => (string) $config['dbName'],
@@ -194,7 +235,7 @@ function runLegacyProcessWireInstaller(string $siteRoot, array $config): void {
             throw new RuntimeException('Legacy ProcessWire installer did not import the blank profile database.');
         }
 
-        $account = legacyInstallerRequest($url, [
+        $account = freshLoopbackRequest($url, [
             'step' => '5',
             'username' => (string) $config['username'],
             'userpass' => (string) $config['userpass'],
@@ -425,19 +466,28 @@ try {
     }
 
     $moduleTarget = $siteRoot . '/site/modules/Mercato';
-    if (!mkdir($moduleTarget, 0755, true) && !is_dir($moduleTarget)) throw new RuntimeException('Could not create the disposable Mercato module directory.');
-    runFreshCommand([
-        'rsync', '-a', '--delete',
-        '--exclude=/.git/', '--exclude=/.github/', '--exclude=/.claude/', '--exclude=/.mercato-local/',
-        '--exclude=/tests/', '--exclude=/tools/', '--exclude=/node_modules/', '--exclude=/artifacts/', '--exclude=/dist/',
-        '--exclude=/AGENTS.md', '--exclude=/ACCEPTANCE.md', '--exclude=/TESTING.md',
-        '--exclude=/scripts/build-release.sh', '--exclude=/scripts/check-licenses.php', '--exclude=/scripts/run-acceptance.php',
-        '--exclude=/scripts/run-fresh-install.php', '--exclude=/scripts/run-processwire-matrix.php', '--exclude=/scripts/run-tests.php',
-        '--exclude=/scripts/validate-acceptance.php', '--exclude=/.DS_Store', '--exclude=/.gitignore', '--exclude=/phpunit.xml.dist',
-        '--exclude=/package.json', '--exclude=/package-lock.json',
-        $moduleRoot . '/', $moduleTarget . '/',
-    ], $moduleRoot);
-    runFreshCommand(['composer', 'install', '--no-dev', '--prefer-dist', '--classmap-authoritative', '--no-interaction', '--no-progress'], $moduleTarget);
+    $releaseZip = trim((string) getenv('MERCATO_FRESH_RELEASE_ZIP'));
+    if ($releaseZip !== '') {
+        $releaseZip = realpath($releaseZip);
+        if ($releaseZip === false || !is_file($releaseZip)) {
+            throw new RuntimeException('MERCATO_FRESH_RELEASE_ZIP must point to a locally built Mercato release ZIP.');
+        }
+        runFreshCommand(['unzip', '-q', $releaseZip, '-d', dirname($moduleTarget)], $moduleRoot);
+    } else {
+        if (!mkdir($moduleTarget, 0755, true) && !is_dir($moduleTarget)) throw new RuntimeException('Could not create the disposable Mercato module directory.');
+        runFreshCommand([
+            'rsync', '-a', '--delete',
+            '--exclude=/.git/', '--exclude=/.github/', '--exclude=/.claude/', '--exclude=/.mercato-local/',
+            '--exclude=/tests/', '--exclude=/tools/', '--exclude=/node_modules/', '--exclude=/artifacts/', '--exclude=/dist/',
+            '--exclude=/AGENTS.md', '--exclude=/ACCEPTANCE.md', '--exclude=/TESTING.md',
+            '--exclude=/scripts/build-release.sh', '--exclude=/scripts/check-licenses.php', '--exclude=/scripts/run-acceptance.php',
+            '--exclude=/scripts/run-fresh-install.php', '--exclude=/scripts/run-processwire-matrix.php', '--exclude=/scripts/run-tests.php',
+            '--exclude=/scripts/validate-acceptance.php', '--exclude=/.DS_Store', '--exclude=/.gitignore', '--exclude=/phpunit.xml.dist',
+            '--exclude=/package.json', '--exclude=/package-lock.json',
+            $moduleRoot . '/', $moduleTarget . '/',
+        ], $moduleRoot);
+        runFreshCommand(['composer', 'install', '--no-dev', '--prefer-dist', '--classmap-authoritative', '--no-interaction', '--no-progress'], $moduleTarget);
+    }
     runFreshCommand([PHP_BINARY, 'scripts/verify-runtime.php', '--release'], $moduleTarget);
 
     $testCommand = [PHP_BINARY];
@@ -454,6 +504,18 @@ try {
         'MERCATO_FRESH_GUARD_TOKEN' => $runToken,
         'MERCATO_FRESH_CONFIRM' => MERCATO_FRESH_CONFIRMATION,
     ]);
+    if (getenv('MERCATO_FRESH_COMMERCE_REGRESSION') === '1') {
+        verifyFreshStripeRoutes($siteRoot);
+        foreach ([
+            'MercatoCustomerAccountIntegrationTest.php',
+            'MercatoOrderToCashInventoryIntegrationTest.php',
+            'MercatoProviderEmulatorIntegrationTest.php',
+        ] as $testFile) {
+            runFreshCommand([PHP_BINARY, $moduleRoot . '/tests/' . $testFile], $moduleRoot, [
+                'MERCATO_TEST_SITE' => $siteRoot,
+            ]);
+        }
+    }
     if (getenv('MERCATO_FRESH_ADMIN_VISUAL') === '1') {
         runFreshAdminVisualProfile($siteRoot, $runToken, $moduleRoot, $configSiteInput !== '' ? (string) $configSite : '');
     }

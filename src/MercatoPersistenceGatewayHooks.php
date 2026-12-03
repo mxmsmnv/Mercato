@@ -50,6 +50,7 @@ trait MercatoPersistenceGatewayHooks {
             'sepa-debit' => 'stripe-sepa',
             'klarna' => 'stripe-klarna',
             'ideal' => 'stripe-ideal',
+            'bancontact' => 'stripe-bancontact',
             'mollie-payment' => 'mollie',
             'bank_transfer', 'banktransfer', 'invoice', 'manual' => 'bank-transfer',
             default => $method,

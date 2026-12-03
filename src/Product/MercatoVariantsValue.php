@@ -9,7 +9,7 @@ namespace ProcessWire;
  */
 final class MercatoVariantsValue extends WireData implements \Countable, \JsonSerializable {
 
-    public function __construct(array $definition = []) {
+    public function __construct(array $definition = [], private readonly bool $stored = false) {
         parent::__construct();
         $this->setDefinition($definition);
     }
@@ -30,6 +30,10 @@ final class MercatoVariantsValue extends WireData implements \Countable, \JsonSe
     public function isEmpty(): bool {
         $definition = $this->toArray();
         return $definition['options'] === [] && $definition['variants'] === [];
+    }
+
+    public function isStored(): bool {
+        return $this->stored;
     }
 
     public function count(): int {

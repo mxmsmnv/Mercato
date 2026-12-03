@@ -3,6 +3,13 @@ require_once __DIR__ . '/../src/Gateway/MercatoProductionGuard.php';
 use ProcessWire\MercatoProductionGuard;
 $base = ['production' => true, 'enabled_payment_methods' => ['stripe-card'], 'stripe_live_pk' => 'pk_live_fixture', 'stripe_live_sk' => 'sk_live_fixture', 'stripe_test_pk' => 'pk_test_fixture', 'stripe_test_sk' => 'sk_test_fixture', 'stripe_webhook_secret' => 'whsec_fixture'];
 if (MercatoProductionGuard::validate($base, 'https://shop.example')) throw new RuntimeException('Valid Stripe production config was blocked.');
+$restrictedStripe = array_replace($base, ['stripe_live_sk' => 'rk_live_fixture', 'enabled_payment_methods' => ['stripe-bancontact']]);
+if (MercatoProductionGuard::validate($restrictedStripe, 'https://shop.example')) throw new RuntimeException('Restricted live Stripe key was blocked.');
+foreach (['rk_test_fixture', 'rk_live_', 'rk_live_bad key'] as $key) {
+    if (!MercatoProductionGuard::validate(array_replace($restrictedStripe, ['stripe_live_sk' => $key]), 'https://shop.example')) {
+        throw new RuntimeException('A test or malformed restricted Stripe key passed the production guard.');
+    }
+}
 $demo = $base; $demo['enabled_payment_methods'] = ['demo']; $errors = MercatoProductionGuard::validate($demo, 'http://shop.example');
 if (!str_contains(implode(' ', $errors), 'Demo Payment') || !str_contains(implode(' ', $errors), 'HTTPS')) throw new RuntimeException('Demo/HTTPS blockers failed.');
 $badStripe = $base; $badStripe['stripe_live_sk'] = 'sk_test_wrong'; $badStripe['stripe_live_pk'] = $badStripe['stripe_test_pk'];

@@ -152,6 +152,8 @@ $expect((bool) ($firstProduct && $firstProduct->id), 'Fresh demo product lookup 
 $expect(trim((string) $firstProduct->title) !== '', 'Fresh demo product has no title.');
 $expect((float) $firstProduct->mrc_price > 0, 'Fresh demo product has no positive price.');
 $expect($firstProduct->mrc_variant_definition instanceof MercatoVariantsValue, 'Fresh demo product variant definition did not wake into its typed value.');
+$search = $commerce->getReadApiResponse('products', ['q' => (string) $firstProduct->mrc_sku]);
+$expect(!empty($search['ok']) && !empty($search['data']), 'Product search failed on a fresh install with no legacy variant fields.');
 
 $templateHashes = [];
 foreach (['mrc-storefront.php', 'mrc-products.php', 'mrc-product.php', 'mrc-checkout.php', 'mrc-success.php'] as $name) {
@@ -223,8 +225,112 @@ foreach ($schemaIds as $key => $id) {
 }
 $expect($database->query('SELECT token FROM mercato_fresh_install_guard LIMIT 1')->fetchColumn() === $guardToken, 'Lifecycle operations changed the database ownership marker.');
 
+$legacyOptions = '[{"id":"finish","label":"Finish","values":[{"id":"oak","label":"Oak"}]}]';
+$legacyVariants = '[{"id":"oak","options":{"finish":"oak"},"sku":"MRC-MIGRATION-TEST-OAK","price":87.25,"stock":3}]';
+$productTemplate = $wire->templates->get('mrc-product');
+$productGroup = $productTemplate->fieldgroup;
+foreach (['mrc_variant_options', 'mrc_variants'] as $name) {
+    $field = new Field();
+    $field->name = $name;
+    $field->type = $modules->get('FieldtypeTextarea');
+    $expect($wire->fields->save($field), "Could not create the schema-14 fixture field {$name}.");
+    $productGroup->add($field);
+}
+$expect($wire->fieldgroups->save($productGroup), 'Could not attach schema-14 fixture fields.');
+
+$legacyProduct = new Page();
+$legacyProduct->template = $productTemplate;
+$legacyProduct->parent = $wire->pages->get('/products/');
+$legacyProduct->name = 'schema-14-variant-fixture';
+$legacyProduct->title = 'Schema 14 variant fixture';
+$expect($wire->pages->save($legacyProduct), 'Could not create the schema-14 fixture product.');
+$legacyProductId = (int) $legacyProduct->id;
+$legacyProduct->set('mrc_variant_options', $legacyOptions);
+$legacyProduct->set('mrc_variants', '{invalid JSON');
+$expect($wire->pages->saveField($legacyProduct, 'mrc_variant_options'), 'Could not save legacy options.');
+$expect($wire->pages->saveField($legacyProduct, 'mrc_variants'), 'Could not save invalid JSON fixture.');
+$expect($variantField->type->deletePageField($legacyProduct, $variantField), 'Could not recreate the missing schema-14 atomic row.');
+$wire->pages->uncacheAll();
+$legacyProduct = $wire->pages->get($legacyProductId);
+$expect($legacyProduct->getUnformatted('mrc_variants') === '{invalid JSON', 'Invalid JSON fixture was not stored.');
+$expect(!$legacyProduct->mrc_variant_definition->isStored(), 'Schema-14 fixture unexpectedly has an atomic row.');
+
+$schema14Config = (array) $modules->getConfig('Mercato');
+$schema14Config['installed_schema_version'] = MercatoVariantService::ATOMIC_SCHEMA_VERSION - 1;
+$modules->saveConfig('Mercato', $schema14Config);
+$commerce->set('installed_schema_version', $schema14Config['installed_schema_version']);
+$blocked = false;
+try {
+    $commerce->install();
+} catch (WireException $exception) {
+    if (!str_contains($exception->getMessage(), 'invalid legacy JSON')) throw $exception;
+    $blocked = true;
+}
+$expect($blocked, 'Migration accepted invalid legacy variant JSON.');
+$expect($commerce->getInstalledSchemaVersion() === $schema14Config['installed_schema_version'], 'Failed migration advanced the schema version.');
+
+$legacyProduct = $wire->pages->get($legacyProductId);
+$legacyProduct->of(false);
+$expect($legacyProduct->getUnformatted('mrc_variants') === '{invalid JSON', 'Failed migration changed the legacy variant row.');
+$legacyProduct->set('mrc_variants', $legacyVariants);
+$expect($wire->pages->saveField($legacyProduct, 'mrc_variants'), 'Could not repair the legacy variant fixture.');
+$wire->pages->uncacheAll();
+
+$failedSaveHook = $wire->addHookBefore('Pages::saveField', static function (HookEvent $event) use ($legacyProductId): void {
+    $product = $event->arguments(0);
+    if (!$product instanceof Page || (int) $product->id !== $legacyProductId || $event->arguments(1) !== 'mrc_variant_definition') return;
+    $event->replace = true;
+    $event->return = false;
+});
+$blocked = false;
+try {
+    $commerce->install();
+} catch (WireException $exception) {
+    if (!str_contains($exception->getMessage(), 'could not save the definition')) throw $exception;
+    $blocked = true;
+} finally {
+    $wire->removeHook($failedSaveHook);
+    $wire->pages->uncacheAll();
+}
+$expect($blocked, 'An unsuccessful atomic write did not fail the migration.');
+$expect($commerce->getInstalledSchemaVersion() === $schema14Config['installed_schema_version'], 'Failed atomic write advanced the schema version.');
+
+$commerce->install();
+$expect($commerce->getInstalledSchemaVersion() === Mercato::SCHEMA_VERSION, 'Valid legacy definition did not complete the schema upgrade.');
+$legacyProduct = $wire->pages->get($legacyProductId);
+$definition = $commerce->variantService()->getDefinition($legacyProduct);
+$expectedDefinition = MercatoVariantDefinition::normalize(json_decode($legacyOptions, true), json_decode($legacyVariants, true));
+$expect($definition === $expectedDefinition, 'Migrated definition does not match the legacy options and variants.');
+foreach (['mrc_variant_options' => $legacyOptions, 'mrc_variants' => $legacyVariants] as $name => $value) {
+    $expect($legacyProduct->hasField($name) && $legacyProduct->getUnformatted($name) === $value, "Migration removed or changed the stored legacy row for {$name}.");
+    $context = $legacyProduct->template->fieldgroup->getFieldContext($wire->fields->get($name));
+    $expect((int) $context->collapsed === Inputfield::collapsedHidden, "Legacy field {$name} remains visible in the product editor.");
+}
+
+$search = $commerce->getReadApiResponse('products', ['q' => 'MRC-MIGRATION-TEST-OAK']);
+$expect(count($search['data'] ?? []) === 1, 'Legacy read API did not search the migrated exact-variant SKU.');
+$exportMethod = new \ReflectionMethod(ProcessMercato::class, 'getProductExportRows');
+$exportRows = $exportMethod->invoke($modules->get('ProcessMercato'), $commerce);
+$optionsColumn = array_search('variant_options_json', $exportRows[0], true);
+$variantsColumn = array_search('variants_json', $exportRows[0], true);
+$exportRows = array_column(array_slice($exportRows, 1), null, 0);
+$exportRow = $exportRows[$legacyProductId] ?? [];
+$expectedOptionsJson = json_encode($expectedDefinition['options'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+$expectedVariantsJson = json_encode($expectedDefinition['variants'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+$expect(($exportRow[$optionsColumn] ?? '') === $expectedOptionsJson, 'CSV export did not use migrated options.');
+$expect(($exportRow[$variantsColumn] ?? '') === $expectedVariantsJson, 'CSV export did not use migrated variants.');
+
+$commerce->variantService()->saveDefinition($legacyProduct, [], []);
+$wire->pages->uncacheAll();
+$commerce->install();
+$legacyProduct = $wire->pages->get($legacyProductId);
+$expect($commerce->variantService()->getDefinition($legacyProduct) === ['options' => [], 'variants' => []], 'Repair restored a migrated variant after explicit removal.');
+$expect($legacyProduct->getUnformatted('mrc_variant_options') === $legacyOptions && $legacyProduct->getUnformatted('mrc_variants') === $legacyVariants, 'Atomic edits overwrote the preserved legacy rows.');
+$search = $commerce->getReadApiResponse('products', ['q' => 'MRC-MIGRATION-TEST-OAK']);
+$expect(($search['data'] ?? null) === [], 'Product search matched a retired legacy variant instead of the atomic field.');
+
 echo sprintf(
-    "Mercato fresh empty-database install, demo, repair, uninstall preservation, and reinstall tests passed (module %d, schema %d, products %d, collections %d, discounts %d).\n",
+    "Mercato fresh install, schema-14 variant upgrade, repair, uninstall preservation, and reinstall tests passed (module %d, schema %d, products %d, collections %d, discounts %d).\n",
     (int) ($moduleInfo['version'] ?? 0),
     Mercato::SCHEMA_VERSION,
     $pageCounts['mrc-product'],

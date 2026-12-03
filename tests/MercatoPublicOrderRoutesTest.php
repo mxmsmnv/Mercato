@@ -17,6 +17,7 @@ foreach ([
 }
 
 foreach ([
+    "'/api/mercato/stripe-webhook/?'",
     "'/order/status/{code}/?'",
     "'/order/receipt/{code}/?'",
     "'/order/receipt/{code}/pdf/?'",

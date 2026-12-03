@@ -156,6 +156,7 @@ trait ProcessMercatoExports {
         $rows = [['id', 'product_url', 'title', 'name', 'url', 'sku', 'price', 'tax_rate', 'tax_code', 'shipping_price', 'stock', 'low_stock_threshold', 'stock_policy', 'product_type', 'product_status', 'stripe_price_id', 'download_limit', 'download_expiry_days', 'digital_files_count', 'status', 'collections', 'image_urls', 'images_count', 'description', 'variant_options_json', 'variants_json']];
 
         foreach ($products as $product) {
+            $definition = $commerce->variantService()->getDefinition($product);
             $imagesCount = $product->hasField('mrc_images') ? count($product->mrc_images) : 0;
             $imageUrls = [];
             if ($product->hasField('mrc_images')) {
@@ -188,8 +189,8 @@ trait ProcessMercatoExports {
                 implode('|', $imageUrls),
                 $imagesCount,
                 (string) $product->mrc_description,
-                $product->hasField('mrc_variant_options') ? (string) $product->mrc_variant_options : '[]',
-                $product->hasField('mrc_variants') ? (string) $product->mrc_variants : '[]',
+                json_encode($definition['options'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                json_encode($definition['variants'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             ];
         }
 

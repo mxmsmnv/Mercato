@@ -20,7 +20,7 @@ class InputfieldMercatoVariants extends Inputfield {
             'summary' => 'Structured product option and variant editor for Mercato.',
             'author' => 'Maxim Semenov',
             'href' => 'https://smnv.org',
-            'version' => 190,
+            'version' => 191,
             'requires' => ['ProcessWire>=3.0.200', 'PHP>=8.1.0'],
             'icon' => 'cubes',
         ];

@@ -24,6 +24,7 @@ class StripeGateway extends MercatoGatewayBase {
     const METHOD_CARD  = 'stripe-card';
     const METHOD_KLARNA = 'stripe-klarna';
     const METHOD_IDEAL  = 'stripe-ideal';
+    const METHOD_BANCONTACT = 'stripe-bancontact';
     const METHOD_SEPA   = 'stripe-sepa';
 
     public function __construct(Mercato $commerce) {
@@ -44,6 +45,7 @@ class StripeGateway extends MercatoGatewayBase {
         return [
             self::METHOD_CARD => 'Stripe Card',
             self::METHOD_IDEAL => 'Stripe iDEAL',
+            self::METHOD_BANCONTACT => 'Stripe Bancontact',
             self::METHOD_SEPA => 'Stripe SEPA Debit',
             self::METHOD_KLARNA => 'Stripe Klarna',
         ];
@@ -83,7 +85,7 @@ class StripeGateway extends MercatoGatewayBase {
             $warnings[] = 'Stripe webhook signing secret is not configured.';
         }
         if (!empty($this->commerce->production) && !str_starts_with($publishableKey, 'pk_live_')) $errors[] = 'Stripe production mode requires a pk_live_ publishable key.';
-        if (!empty($this->commerce->production) && !str_starts_with($secretKey, 'sk_live_')) $errors[] = 'Stripe production mode requires an sk_live_ secret key.';
+        if (!empty($this->commerce->production) && !MercatoProductionGuard::isStripeLiveSecretKey($secretKey)) $errors[] = 'Stripe production mode requires an sk_live_ or rk_live_ secret key.';
         if (!empty($this->commerce->production) && !str_starts_with($webhookSecret, 'whsec_')) $errors[] = 'Stripe production mode requires a whsec_ webhook secret.';
         if (!empty($this->commerce->production) && !str_starts_with(strtolower($this->commerce->getHttpRoot()), 'https://')) $errors[] = 'Stripe production webhook URL must use HTTPS.';
 
@@ -160,6 +162,10 @@ class StripeGateway extends MercatoGatewayBase {
             case self::METHOD_IDEAL:
                 return $this->initializeiDEALPayment($pendingOrder, $sum);
 
+            case self::METHOD_BANCONTACT:
+                self::assertBancontactOrder((string) ($pendingOrder['mrc_currency'] ?? $this->commerce->currency), $sum, $cart->isRecurringOnly());
+                return $this->initializePaymentElement($pendingOrder, $sum, 'bancontact');
+
             case self::METHOD_SEPA:
                 return $this->initializeSepaPayment($pendingOrder, $sum);
 
@@ -167,6 +173,18 @@ class StripeGateway extends MercatoGatewayBase {
                 throw new WireException(
                     sprintf('StripeGateway: unsupported payment method "%s".', $method)
                 );
+        }
+    }
+
+    public static function assertBancontactOrder(string $currency, float $total, bool $recurring): void {
+        if ($recurring) {
+            throw new WireException('Stripe Bancontact is unavailable for recurring orders.', 422);
+        }
+        if (strtoupper($currency) !== 'EUR') {
+            throw new WireException('Stripe Bancontact requires EUR.', 422);
+        }
+        if (MercatoCurrency::minorUnitAmount($total, 'EUR') < 50) {
+            throw new WireException('Stripe Bancontact requires a minimum order total of €0.50.', 422);
         }
     }
 
@@ -326,15 +344,16 @@ class StripeGateway extends MercatoGatewayBase {
     }
 
     protected function initializeiDEALPayment(array $pendingOrder, float $sum): array {
-        $successUrl = $this->getSuccessUrl();
-        $orderData = $this->getStripeOrderData($pendingOrder);
+        return $this->initializePaymentElement($pendingOrder, $sum, 'ideal');
+    }
 
-        // iDEAL requires the customer to select their bank on Stripe's hosted page.
-        // We create a PaymentIntent without confirm=true and let Stripe.js / Payment Element
-        // handle the bank selection and redirect. The client_secret is returned for front-end use.
-        // For a pure server-side redirect flow, use a Stripe Checkout Session instead.
+    protected function initializePaymentElement(array $pendingOrder, float $sum, string $method): array {
+        $orderData = $this->getStripeOrderData($pendingOrder);
+        $currency = MercatoCurrency::normalizeCode((string) ($pendingOrder['mrc_currency'] ?? $this->commerce->currency));
         $pi = $this->createPaymentIntent($sum, [
-            'payment_method_types' => ['ideal'],
+            'amount'               => MercatoCurrency::minorUnitAmount($sum, $currency),
+            'currency'             => strtolower($currency),
+            'payment_method_types' => [$method],
             'capture_method'       => 'automatic',
             'description'          => $orderData['description'],
             'metadata'             => $orderData['metadata'],
@@ -352,22 +371,7 @@ class StripeGateway extends MercatoGatewayBase {
     }
 
     protected function initializeSepaPayment(array $pendingOrder, float $sum): array {
-        $orderData = $this->getStripeOrderData($pendingOrder);
-        $pi = $this->createPaymentIntent($sum, [
-            'payment_method_types' => ['sepa_debit'],
-            'capture_method'       => 'automatic',
-            'description'          => $orderData['description'],
-            'metadata'             => $orderData['metadata'],
-        ], $this->getPaymentIntentRequestOptions($pendingOrder));
-
-        $pendingOrder['stripe_payment_intent_id'] = $pi->id;
-        $pendingOrder['stripe_client_secret']      = $pi->client_secret;
-        $pendingOrder['payment_status']            = Mercato::PAYMENT_STATUS_REQUIRES_CONFIRMATION;
-
-        return [
-            'pending_order' => $pendingOrder,
-            'requires_client_confirmation' => true,
-        ];
+        return $this->initializePaymentElement($pendingOrder, $sum, 'sepa_debit');
     }
 
     // -----------------------------------------------------------------------

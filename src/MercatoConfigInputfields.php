@@ -1268,7 +1268,7 @@ trait MercatoConfigInputfields {
             'stripe_test_pk' => __('Test Publishable Key (pk_test_...)'),
             'stripe_test_sk' => __('Test Secret Key (sk_test_...)'),
             'stripe_live_pk' => __('Live Publishable Key (pk_live_...)'),
-            'stripe_live_sk' => __('Live Secret Key (sk_live_...)'),
+            'stripe_live_sk' => __('Live Secret Key (sk_live_... or rk_live_...)'),
             'stripe_webhook_secret' => __('Webhook Signing Secret (whsec_...)'),
         ] as $name => $label) {
             $f = $modules->get('InputfieldText');

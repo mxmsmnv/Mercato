@@ -328,6 +328,7 @@ trait MercatoConfigSupport {
         return [
             'stripe-card' => 'Stripe Card',
             'stripe-ideal' => 'Stripe iDEAL',
+            'stripe-bancontact' => 'Stripe Bancontact',
             'stripe-sepa' => 'Stripe SEPA Debit',
             'stripe-klarna' => 'Stripe Klarna',
             'mollie' => 'Mollie Checkout',

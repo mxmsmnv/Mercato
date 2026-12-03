@@ -162,6 +162,20 @@ $expect(($stripe->created[0]['params']['capture_method'] ?? '') === 'manual', 'S
 $expect(($stripe->created[0]['params']['metadata']['mrc_order_id'] ?? '') === '424242', 'Stripe order metadata was not projected.');
 $expect(($stripe->created[0]['options']['idempotency_key'] ?? '') === 'emu-attempt-1', 'Stripe idempotency key was not forwarded.');
 
+$bancontact = array_replace($pending, ['payment_method' => StripeGateway::METHOD_BANCONTACT]);
+$expectThrows(fn() => $stripe->initializePayment($bancontact, $commerce->cart()), 'Bancontact accepted a non-EUR order.', 'requires EUR');
+$bancontact['mrc_currency'] = 'EUR';
+$expectThrows(fn() => $stripe->initializePayment(array_replace($bancontact, ['mrc_total_amount' => 0.49]), $commerce->cart()), 'Bancontact accepted an amount below the provider minimum.', 'minimum order total');
+$expectThrows(fn() => StripeGateway::assertBancontactOrder('EUR', 12.34, true), 'Bancontact accepted a recurring order.', 'recurring orders');
+$expect(count($stripe->created) === 1, 'Bancontact contacted the provider for an incompatible currency.');
+$stripe->createResponses[] = $stripeIntent('pi_emu_bancontact', 'requires_payment_method', ['currency' => 'eur']);
+$bancontactResult = $stripe->initializePayment($bancontact, $commerce->cart());
+$bancontactParams = $stripe->created[1]['params'];
+$expect($bancontactParams['payment_method_types'] === ['bancontact'] && $bancontactParams['capture_method'] === 'automatic', 'Bancontact created an incompatible PaymentIntent.');
+$expect($bancontactParams['currency'] === 'eur' && $bancontactParams['amount'] === 1234, 'Bancontact ignored the order currency or minor-unit amount.');
+$expect(!empty($bancontactResult['requires_client_confirmation']) && $bancontactResult['pending_order']['stripe_payment_intent_id'] === 'pi_emu_bancontact', 'Bancontact did not enter the Payment Element flow.');
+$expect(($stripe->created[1]['options']['idempotency_key'] ?? '') === 'emu-attempt-1', 'Bancontact did not forward the payment idempotency key.');
+
 foreach ([
     'requires_payment_method' => [MercatoPaymentStatus::FAILED, 0],
     'processing' => [MercatoPaymentStatus::PROCESSING, 0],
@@ -176,9 +190,17 @@ foreach ([
     $expect((int) ($result['payment_complete'] ?? -1) === $complete, "Stripe $external produced the wrong completion flag.");
 }
 
-$stripePage = new Page();
-$stripePage->setWire($wire);
-$stripePage->set('mrc_stripe_payment_intent_id', 'pi_emu_reconcile');
+$reconciliationOrder = static function (string $field, string $value) use ($wire, $commerce): Page {
+    $template = $wire->templates->get((string) $commerce->order_template);
+    if (!$template || !$template->hasField($field)) {
+        throw new \RuntimeException("Mercato order template is missing the reconciliation fixture field $field.");
+    }
+    $order = new Page($template);
+    $order->of(false);
+    $order->set($field, $value);
+    return $order;
+};
+$stripePage = $reconciliationOrder('mrc_stripe_payment_intent_id', 'pi_emu_reconcile');
 $stripe->retrieveResponses[] = $stripeIntent('pi_emu_reconcile', 'succeeded');
 $stripeState = $stripe->retrievePaymentState($stripePage);
 $expect($stripeState === ['status' => MercatoPaymentStatus::PAID, 'amount' => 12.34, 'refunded_amount' => 0.0, 'currency' => 'USD', 'reference' => 'pi_emu_reconcile'], 'Stripe reconciliation payload mapping changed.');
@@ -243,9 +265,7 @@ $expect(($mollieRefund['id'] ?? '') === 're_emu_mollie' && ($mollieRefund['amoun
 $expect(($mollieRefundRequest['path'] ?? '') === '/payments/tr_emu_paid/refunds' && ($mollieRefundRequest['payload']['amount']['value'] ?? '') === '3.21', 'Mollie refund request path/amount changed.');
 $expect(strlen((string) ($mollieRefundRequest['payload']['description'] ?? '')) === 255, 'Mollie refund reason was not provider-bounded.');
 
-$molliePage = new Page();
-$molliePage->setWire($wire);
-$molliePage->set('mrc_mollie_payment_id', 'tr_emu_reconcile');
+$molliePage = $reconciliationOrder('mrc_mollie_payment_id', 'tr_emu_reconcile');
 $mollie->responses[] = ['id' => 'tr_emu_reconcile', 'status' => 'paid', 'amount' => ['value' => '12.34', 'currency' => 'USD'], 'amountRefunded' => ['value' => '3.21']];
 $mollieState = $mollie->retrievePaymentState($molliePage);
 $expect($mollieState === ['status' => MercatoPaymentStatus::PAID, 'amount' => 12.34, 'refunded_amount' => 3.21, 'currency' => 'USD', 'reference' => 'tr_emu_reconcile'], 'Mollie reconciliation payload mapping changed.');
@@ -314,9 +334,7 @@ $expect($probe->paypalStatus('PAYMENT.CAPTURE.REFUNDED') === MercatoPaymentStatu
 $expect(($paypalContext['paypal_order_id'] ?? '') === 'PAYPAL-EMU-PAID' && ($paypalContext['order_page_id'] ?? 0) === 424242 && ($paypalContext['invoice'] ?? '') === 'EMU-424242', 'PayPal webhook reconciliation identifiers were not projected.');
 $expect($probe->paypalStatus('PROVIDER.FUTURE.EVENT') === '', 'Unknown PayPal event was treated as a payment transition.');
 
-$paypalPage = new Page();
-$paypalPage->setWire($wire);
-$paypalPage->set('mrc_payment_details', json_encode(['id' => 'PAYPAL-EMU-RECONCILE']));
+$paypalPage = $reconciliationOrder('mrc_payment_details', json_encode(['id' => 'PAYPAL-EMU-RECONCILE'], JSON_THROW_ON_ERROR));
 $paypal->responses[] = [
     'id' => 'PAYPAL-EMU-RECONCILE', 'status' => 'COMPLETED',
     'purchase_units' => [[

@@ -295,7 +295,7 @@ Tailwind is the default for the installable demo storefront.
 
 Mercato includes these payment methods:
 
-- **Stripe** for card and supported Stripe payment methods.
+- **Stripe** for card and supported Stripe payment methods, including opt-in Bancontact for EUR orders. Enable Bancontact in Stripe and in Mercato's payment settings before testing checkout in sandbox mode.
 - **Mollie** for Mollie-hosted payments.
 - **PayPal** for PayPal checkout.
 - **Bank transfer** for offline invoice-style orders.
@@ -319,6 +319,10 @@ site-level integration needs the same provider-safe projection.
 
 Production mode disables Demo Payment and expects live gateway configuration.
 Always configure provider webhooks before taking live orders.
+Stripe accepts the Mercato webhook URL with or without its trailing slash.
+Mercato accepts both standard and restricted live Stripe secret keys. For a
+restricted key, grant the Stripe resources required by your enabled payment and
+refund workflows, and verify the complete lifecycle with a test key before launch.
 
 ## Fulfilment
 

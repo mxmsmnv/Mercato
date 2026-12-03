@@ -3,6 +3,8 @@ namespace ProcessWire;
 
 final class MercatoVariantService extends Wire {
 
+    public const ATOMIC_SCHEMA_VERSION = 15;
+
     public function __construct(protected Mercato $commerce) {
         parent::__construct();
     }
@@ -10,13 +12,15 @@ final class MercatoVariantService extends Wire {
     public function getDefinition(Page $product): array {
         if ($product->hasField('mrc_variant_definition')) {
             $value = $product->get('mrc_variant_definition');
-            if ($value instanceof MercatoVariantsValue && !$value->isEmpty()) {
+            $isMigrated = $this->commerce->getInstalledSchemaVersion() >= self::ATOMIC_SCHEMA_VERSION;
+            if ($value instanceof MercatoVariantsValue && ($isMigrated || $value->isStored() || !$value->isEmpty())) {
                 $definition = $value->toArray();
                 return MercatoVariantDefinition::normalize($definition['options'], $definition['variants']);
             }
-            if (is_array($value) && (!empty($value['options']) || !empty($value['variants']))) {
+            if (is_array($value) && ($isMigrated || !empty($value['options']) || !empty($value['variants']))) {
                 return MercatoVariantDefinition::normalize((array) ($value['options'] ?? []), (array) ($value['variants'] ?? []));
             }
+            if ($isMigrated) return MercatoVariantDefinition::normalize([], []);
         }
         $options = $product->hasField('mrc_variant_options') ? json_decode((string) $product->mrc_variant_options, true) : [];
         $variants = $product->hasField('mrc_variants') ? json_decode((string) $product->mrc_variants, true) : [];
@@ -80,13 +84,8 @@ final class MercatoVariantService extends Wire {
                 'options' => $result['options'],
                 'variants' => $result['variants'],
             ]);
-        }
-        // Keep attached legacy fields synchronized during the compatibility
-        // window. Upgraded templates may detach them without deleting data.
-        if ($product->hasField('mrc_variant_options')) {
+        } else {
             $product->mrc_variant_options = json_encode($result['options'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        }
-        if ($product->hasField('mrc_variants')) {
             $product->mrc_variants = json_encode($result['variants'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         }
         $this->wire('pages')->save($product);

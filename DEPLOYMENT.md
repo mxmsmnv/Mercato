@@ -38,6 +38,10 @@ Schema installers are idempotent and move forward from the previous supported sc
 
 Application files and database schema are one deployment unit. If failure occurs before installer/repair changes schema, atomically restore the prior complete module artifact and clear ProcessWire caches. If the schema was upgraded, restore the matching pre-upgrade database and files backup before restoring the old code. Mercato blocks a code-only rollback when `installed_schema_version` is newer than the code. Never roll back order/payment/webhook/refund/inventory rows independently or replay a production database into a less protected environment.
 
+For a schema-14 upgrade, rehearse the variant migration on a staging copy with sandbox providers. Mercato 1.9.0 detached the legacy variant fields, which can remove their per-product rows even when the tables remain. Mercato 1.9.1 keeps legacy values when it runs the migration. Sites already migrated by 1.9.0 must use their pre-upgrade backup if they need those legacy rows.
+
+Module-only upgrades leave project-owned storefront and email files under `site/templates/mercato/` in place. Diff the overrides against the new defaults and check the localized email and receipt output on staging. Product overrides should read variants with `$commerce->variantService()->getDefinition($product)` in place of direct reads of `mrc_variant_options` and `mrc_variants`.
+
 ## Cache and scheduled work
 
 After install/upgrade, use ProcessWire's module refresh and remove only ProcessWire-documented compiled module caches; do not delete sessions, orders, or `/site/assets/files/`. Confirm LazyCron or the site's external runner invokes configured reservation cleanup, recovery automation, quote expiry, and daily privacy retention. Run privacy retention as a dry run first. Ensure only one scheduler instance owns a batch or rely on Mercato's idempotency/locking for retries.

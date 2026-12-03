@@ -105,6 +105,10 @@ class MercatoPaymentService extends Wire {
         $taxQuote['tax_added_to_total'] = $taxAddedToTotal;
         $total = round(max(0, $subtotal + $shipping - $discountAmount + ($taxAddedToTotal ? $taxAmount : 0)), $precision);
 
+        if ($data['payment_method'] === StripeGateway::METHOD_BANCONTACT) {
+            StripeGateway::assertBancontactOrder($market['currency'], $total, $isRecurringCheckout);
+        }
+
         $data['mrc_items'] = json_encode($cart->toArray());
         $data['mrc_currency'] = $market['currency'];
         $data['mrc_subtotal_amount'] = $subtotal;

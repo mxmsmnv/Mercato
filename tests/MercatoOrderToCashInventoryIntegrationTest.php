@@ -191,6 +191,16 @@ try {
     $wire->pages->save($secondAttempt);
     $paidBase = $reconciliation->reconcile($secondAttempt, MercatoPaymentStatus::PAID, 'Run-owned paid-before-expiry fixture.', $runId)['order'];
     $paidBase = $assertPaidAndAdjusted($paidBase);
+    $admin = $wire->modules->get('ProcessMercato');
+    $orderState = new \ReflectionMethod($admin, 'getOrderFulfilmentState');
+    $queueOrders = new \ReflectionMethod($admin, 'getFulfilmentOrders');
+    $queueSummary = new \ReflectionMethod($admin, 'getFulfilmentQueueSummary');
+    $expect(($orderState->invoke($admin, $paidBase)['raw'] ?? '') === 'fulfilled_inventory', 'Paid and adjusted order did not reach the Ready fulfilment state.');
+    foreach (['all', 'active'] as $queue) {
+        $orders = $queueOrders->invoke($admin, $commerce, 1000, 'all', $queue);
+        $expect((int) ($orders->findOne('id=' . (int) $paidBase->id)->id ?? 0) === (int) $paidBase->id, "Ready order was absent from the {$queue} fulfilment queue.");
+        $expect(($queueSummary->invoke($admin, $commerce)[$queue] ?? 0) === $orders->count(), "The {$queue} fulfilment counter does not match the queue.");
+    }
     $expect((int) $fresh((int) $base->id)->mrc_stock === 0, 'Base stock was not decremented exactly once.');
     $expect($repository->cleanupExpiredReservations() === 0, 'Expiry cleanup treated a paid order as an active reservation.');
     $repeatBase = $repository->decrementStockOnce($paidBase);

@@ -14,7 +14,7 @@ class FieldtypeMercatoVariants extends Fieldtype {
             'summary' => 'Stores product option groups and valid variant combinations.',
             'author' => 'Maxim Semenov',
             'href' => 'https://smnv.org',
-            'version' => 190,
+            'version' => 191,
             'requires' => ['ProcessWire>=3.0.200', 'PHP>=8.1.0', 'InputfieldMercatoVariants'],
             'icon' => 'cubes',
         ];
@@ -35,8 +35,8 @@ class FieldtypeMercatoVariants extends Fieldtype {
 
     public function ___wakeupValue(Page $page, Field $field, $value): MercatoVariantsValue {
         $stored = is_array($value) ? (string) ($value['data'] ?? '') : (string) $value;
-        $decoded = $stored === '' ? [] : json_decode($stored, true);
-        return new MercatoVariantsValue(is_array($decoded) ? $decoded : []);
+        $decoded = $stored === '' ? null : json_decode($stored, true);
+        return new MercatoVariantsValue(is_array($decoded) ? $decoded : [], is_array($decoded));
     }
 
     public function ___sleepValue(Page $page, Field $field, $value): array {
@@ -82,6 +82,14 @@ class FieldtypeMercatoVariants extends Fieldtype {
     public function ___deletePageField(Page $page, Field $field): bool {
         $stmt = $this->wire('database')->prepare("DELETE FROM `{$field->getTable()}` WHERE pages_id=:id");
         return $stmt->execute([':id' => (int) $page->id]);
+    }
+
+    public function getMatchQuery($query, $table, $subfield, $operator, $value) {
+        if ($subfield === 'data' && $operator === '%=') {
+            (new DatabaseQuerySelectFulltext($query))->match($table, $subfield, $operator, $value);
+            return $query;
+        }
+        return parent::getMatchQuery($query, $table, $subfield, $operator, $value);
     }
 
     public function getDatabaseSchema(Field $field): array {

@@ -27,7 +27,7 @@ $expect(str_contains($inputfield, 'class InputfieldMercatoVariants extends Input
 $expect(str_contains($inputfield, 'MercatoVariantDefinition::validate'), 'Inputfield must validate submitted definitions server-side.');
 $expect(str_contains($installer, "'mrc_variant_definition', 'type' => 'FieldtypeMercatoVariants'"), 'Installer does not create the atomic variant field.');
 $expect(str_contains($installer, 'mercato_migrate_variant_definitions'), 'Installer does not migrate legacy variant JSON.');
-$expect(str_contains($installer, "fieldgroup->remove(\$legacy)"), 'Legacy editor fields are not detached after migration.');
+$expect(str_contains($installer, 'Inputfield::collapsedHidden') && !str_contains($installer, 'fieldgroup->remove($legacy)'), 'Legacy fields must remain attached and hidden to retain their stored rows.');
 $expect(str_contains($service, "hasField('mrc_variant_definition')"), 'Variant service does not prefer the atomic field.');
 $expect(str_contains($service, "hasField('mrc_variant_options')"), 'Variant service lost the upgrade fallback.');
 $expect(!str_contains($panel, 'name="variant_options_json"') && !str_contains($panel, 'name="variants_json"'), 'Product manager still exposes raw JSON textareas.');

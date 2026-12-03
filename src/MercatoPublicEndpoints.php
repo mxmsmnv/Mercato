@@ -461,7 +461,15 @@ trait MercatoPublicEndpoints {
             $selector = 'template=' . $this->wire('sanitizer')->selectorValue($productTemplate) . ', sort=title, limit=' . $limit;
             $query = trim((string) ($params['q'] ?? ''));
             if ($query !== '') {
-                $selector .= ', title|mrc_sku|mrc_variants%=' . $this->wire('sanitizer')->selectorValue($query);
+                $fieldgroup = $this->wire('templates')->get($productTemplate)?->fieldgroup;
+                $searchFields = ['title'];
+                if ($fieldgroup && $fieldgroup->hasField('mrc_sku')) $searchFields[] = 'mrc_sku';
+                if ($fieldgroup && $fieldgroup->hasField('mrc_variant_definition')) {
+                    $searchFields[] = 'mrc_variant_definition';
+                } elseif ($fieldgroup && $fieldgroup->hasField('mrc_variants')) {
+                    $searchFields[] = 'mrc_variants';
+                }
+                $selector .= ', ' . implode('|', $searchFields) . '%=' . $this->wire('sanitizer')->selectorValue($query);
             }
             $products = $this->wire('pages')->find($selector);
             $items = [];

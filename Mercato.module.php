@@ -26,7 +26,7 @@ require_once __DIR__ . '/src/Mcp/MercatoMcpCatalogProviderTrait.php';
  * of the box. Extensible gateway interface for custom providers.
  *
  * @author Maxim Semenov <maxim@smnv.org> (smnv.org)
- * @version 1.9.0 (module info version: 190)
+ * @version 1.9.1 (module info version: 191)
  * @license MIT
  */
 
@@ -58,7 +58,7 @@ class Mercato extends WireData implements Module, ConfigurableModule {
     public const PAYMENT_STATUS_CANCELED = 'canceled';
 
     public const SUBSCRIPTION_STATUS_NONE = 'none';
-    public const MODULE_VERSION = 190;
+    public const MODULE_VERSION = 191;
     public const SCHEMA_VERSION = 15;
 
     private const MCP_IDEMPOTENCY_PATTERN = '/^[A-Za-z0-9._:-]{8,191}$/';
@@ -334,7 +334,7 @@ class Mercato extends WireData implements Module, ConfigurableModule {
         $this->registerCompatibilityFunctions();
 
         // Register Stripe webhook API endpoint: /api/mercato/stripe-webhook
-        $this->addHook('/api/mercato/stripe-webhook', $this, 'handleStripeWebhook');
+        $this->addHook('/api/mercato/stripe-webhook/?', $this, 'handleStripeWebhook');
         $this->addHook('/api/mercato/mollie-webhook', $this, 'handleMollieWebhook');
         $this->addHook('/api/mercato/paypal-webhook', $this, 'handlePayPalWebhook');
         $this->addHook('/api/mercato/recovery-unsubscribe', $this, 'handleRecoveryUnsubscribe');

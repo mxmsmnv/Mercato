@@ -14,6 +14,7 @@ trait MercatoWebhookProductAuditHooks {
                 'options' => $result['options'],
                 'variants' => $result['variants'],
             ]);
+            return;
         }
         if ($product->hasField('mrc_variant_options')) {
             $product->mrc_variant_options = json_encode($result['options'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

@@ -2,6 +2,10 @@
 namespace ProcessWire;
 
 final class MercatoProductionGuard {
+    public static function isStripeLiveSecretKey(string $key): bool {
+        return preg_match('/^(?:sk|rk)_live_[A-Za-z0-9_]+$/D', $key) === 1;
+    }
+
     public static function validate(array $config, string $httpRoot): array {
         if (empty($config['production'])) return [];
         $errors = [];
@@ -17,7 +21,7 @@ final class MercatoProductionGuard {
         if ((bool) array_filter($methods, static fn(string $method): bool => str_starts_with($method, 'stripe-'))) {
             $pk = trim((string) ($config['stripe_live_pk'] ?? '')); $sk = trim((string) ($config['stripe_live_sk'] ?? '')); $wh = trim((string) ($config['stripe_webhook_secret'] ?? ''));
             if (!str_starts_with($pk, 'pk_live_')) $errors[] = 'Stripe live publishable key must start with pk_live_.';
-            if (!str_starts_with($sk, 'sk_live_')) $errors[] = 'Stripe live secret key must start with sk_live_.';
+            if (!self::isStripeLiveSecretKey($sk)) $errors[] = 'Stripe live secret key must use sk_live_ or rk_live_.';
             if (!str_starts_with($wh, 'whsec_')) $errors[] = 'Stripe webhook signing secret must start with whsec_.';
             if ($pk !== '' && $pk === trim((string) ($config['stripe_test_pk'] ?? ''))) $errors[] = 'Stripe live and test publishable keys cannot match.';
             if ($sk !== '' && $sk === trim((string) ($config['stripe_test_sk'] ?? ''))) $errors[] = 'Stripe live and test secret keys cannot match.';

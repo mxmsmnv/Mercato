@@ -1018,14 +1018,32 @@ function mercato_ensure_variant_modules(): void {
 /**
  * Move the legacy pair of JSON textareas into the atomic variant field.
  *
- * Legacy fields are detached only after every existing definition has been
- * validated and saved successfully. Their database tables are deliberately
- * preserved for rollback and older release recovery.
+ * Keep legacy fields attached but hidden. ProcessWire deletes field rows
+ * when a field is detached from a template's fieldgroup.
  */
 function mercato_migrate_variant_definitions(Mercato $module, \ProcessWire\Template $productTemplate): void {
     $wire = mercato_wire();
-    $field = $wire->fields->get('mrc_variant_definition');
-    if (!$field || !$productTemplate->fieldgroup->hasField($field)) return;
+    $fieldgroup = $productTemplate->fieldgroup;
+    if (!$fieldgroup->hasField('mrc_variant_definition')) return;
+    $legacyFields = array_filter(['mrc_variant_options', 'mrc_variants'], static fn(string $name): bool => $fieldgroup->hasField($name));
+    if (!$legacyFields) return;
+
+    if ($module->getInstalledSchemaVersion() < MercatoVariantService::ATOMIC_SCHEMA_VERSION) {
+        mercato_copy_legacy_variant_definitions();
+    }
+
+    foreach ($legacyFields as $name) {
+        $context = $fieldgroup->getFieldContext($wire->fields->get($name));
+        if ((int) $context->collapsed === Inputfield::collapsedHidden) continue;
+        $context->collapsed = Inputfield::collapsedHidden;
+        if (!$wire->fields->saveFieldgroupContext($context, $fieldgroup)) {
+            throw new WireException("Mercato could not hide migrated legacy variant field {$name}.");
+        }
+    }
+}
+
+function mercato_copy_legacy_variant_definitions(): void {
+    $wire = mercato_wire();
 
     if (!class_exists(\ProcessWire\MercatoVariantDefinition::class, false)) {
         require_once dirname(__DIR__) . '/src/Product/MercatoVariantDefinition.php';
@@ -1034,11 +1052,11 @@ function mercato_migrate_variant_definitions(Mercato $module, \ProcessWire\Templ
         require_once dirname(__DIR__) . '/src/Product/MercatoVariantsValue.php';
     }
 
-    foreach ($wire->pages->find('template=mrc-product, include=all') as $product) {
+    foreach ($wire->pages->find('template=mrc-product, include=all', ['cache' => false]) as $product) {
         $current = $product->get('mrc_variant_definition');
-        if ($current instanceof \ProcessWire\MercatoVariantsValue && !$current->isEmpty()) continue;
-        $optionsRaw = $product->hasField('mrc_variant_options') ? trim((string) $product->mrc_variant_options) : '';
-        $variantsRaw = $product->hasField('mrc_variants') ? trim((string) $product->mrc_variants) : '';
+        if ($current instanceof MercatoVariantsValue && $current->isStored()) continue;
+        $optionsRaw = $product->hasField('mrc_variant_options') ? trim((string) $product->getUnformatted('mrc_variant_options')) : '';
+        $variantsRaw = $product->hasField('mrc_variants') ? trim((string) $product->getUnformatted('mrc_variants')) : '';
         if ($optionsRaw === '' && $variantsRaw === '') continue;
         $options = $optionsRaw === '' ? [] : json_decode($optionsRaw, true);
         $variants = $variantsRaw === '' ? [] : json_decode($variantsRaw, true);
@@ -1054,18 +1072,10 @@ function mercato_migrate_variant_definitions(Mercato $module, \ProcessWire\Templ
             'options' => $result['options'],
             'variants' => $result['variants'],
         ]));
-        $wire->pages->saveField($product, 'mrc_variant_definition');
-    }
-
-    $changed = false;
-    foreach (['mrc_variant_options', 'mrc_variants'] as $legacyName) {
-        $legacy = $wire->fields->get($legacyName);
-        if ($legacy && $productTemplate->fieldgroup->hasField($legacy)) {
-            $productTemplate->fieldgroup->remove($legacy);
-            $changed = true;
+        if (!$wire->pages->saveField($product, 'mrc_variant_definition')) {
+            throw new WireException("Mercato variant migration could not save the definition for product {$product->id}.");
         }
     }
-    if ($changed) $wire->fieldgroups->save($productTemplate->fieldgroup);
 }
 
 function mercato_configure_product_fieldgroup(\ProcessWire\Fieldgroup $fg): void {
@@ -1483,8 +1493,6 @@ function mercato_ensure_demo_products(): void {
                     'options' => $data['variant_options'] ?? [],
                     'variants' => $data['variants'] ?? [],
                 ]),
-                'mrc_variant_options' => json_encode($data['variant_options'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-                'mrc_variants' => json_encode($data['variants'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             ] as $fieldName => $value) {
                 if ($existing->hasField($fieldName)) {
                     $existing->set($fieldName, $value);
@@ -1515,8 +1523,6 @@ function mercato_ensure_demo_products(): void {
             'options' => $data['variant_options'] ?? [],
             'variants' => $data['variants'] ?? [],
         ]);
-        if ($p->hasField('mrc_variant_options')) $p->mrc_variant_options = json_encode($data['variant_options'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if ($p->hasField('mrc_variants')) $p->mrc_variants = json_encode($data['variants'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $p->mrc_description = $data['description'];
         mercado_assign_demo_product_collections($p, (array) ($data['collections'] ?? []));
         $wire->pages->save($p);

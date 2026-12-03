@@ -1,5 +1,11 @@
 # Mercato testing plan
 
+## 1.9.1 forum regressions (2026-12-03)
+
+- The guarded ProcessWire 3.0.265 lifecycle checks a fresh install, schema-14 migration, invalid JSON and failed writes, exact preservation and hiding of legacy values, explicit removal of migrated variants, current SKU search and export, idempotent repair, uninstall preservation and reinstall.
+- The focused commerce profile checks that administrative saves preserve a claimed order's owner and reject conflicting reassignment, that orders with reserved stock already deducted appear in both All and Active fulfilment views, and that the Stripe emulator creates an idempotent Bancontact PaymentIntent in EUR and rejects unsupported orders. Provider-hosted Stripe pages require separate sandbox validation.
+- To repeat validation against the exact release artifact, run the documented guarded fresh-install command with `MERCATO_FRESH_RELEASE_ZIP` set to the locally built ZIP and `MERCATO_FRESH_COMMERCE_REGRESSION=1`.
+
 ## 1.9.0 atomic product option and variant field (2026-11-16)
 
 - Replaced the editable `mrc_variant_options` / `mrc_variants` JSON pair with bundled `FieldtypeMercatoVariants` and `InputfieldMercatoVariants` modules. The typed `mrc_variant_definition` value stores option groups and valid combinations atomically; the product service retains a read/write fallback for installations that have not migrated yet.

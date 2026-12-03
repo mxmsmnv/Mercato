@@ -533,11 +533,11 @@ trait ProcessMercatoQueries {
             if (!$payment['paid']) continue;
             if ($method !== 'all' && $this->getOrderFulfilmentMethod($order) !== $method) continue;
 
-            $fulfilment = $this->getOrderFulfilmentState($order);
-            if (!$this->matchesFulfilmentQueueFilter((string) ($fulfilment['raw'] ?? ''), $queueFilter)) {
+            $status = (string) ($this->getOrderFulfilmentState($order)['raw'] ?? '');
+            if (!$this->matchesFulfilmentQueueFilter($status, $queueFilter)) {
                 continue;
             }
-            if (in_array((string) ($fulfilment['raw'] ?? ''), ['unfulfilled', 'partially_fulfilled', 'fulfilled', 'shipped', 'ready_for_pickup', 'out_for_delivery', 'backorder', 'preorder', 'attention'], true)) {
+            if (in_array($status, ['unfulfilled', 'partially_fulfilled', 'fulfilled_inventory', 'fulfilled', 'shipped', 'ready_for_pickup', 'out_for_delivery', 'backorder', 'preorder', 'attention'], true)) {
                 $filtered->add($order);
             }
             if ($filtered->count() >= $limit) {
@@ -594,6 +594,7 @@ trait ProcessMercatoQueries {
             'active' => in_array($rawStatus, [
                 'unfulfilled',
                 'partially_fulfilled',
+                'fulfilled_inventory',
                 'shipped',
                 'ready_for_pickup',
                 'out_for_delivery',

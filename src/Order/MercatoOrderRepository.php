@@ -55,24 +55,29 @@ class MercatoOrderRepository extends Wire {
 
             $page->of(false);
 
-            foreach ($this->getFieldMap() as $formKey => $fieldName) {
-                if (isset($pending[$formKey]) && $page->template->hasField($fieldName)) {
-                    $page->set($fieldName, $pending[$formKey]);
-                }
-            }
-
-            if (isset($pending['mrc_items']) && $page->template->hasField('mrc_items')) {
-                $page->mrc_items = $pending['mrc_items'];
-            }
-
+            // Validate ownership against the saved value before applying the order snapshot.
             if ($page->template->hasField('mrc_customer_user_id')) {
                 $customerUserId = (int) ($pending['mrc_customer_user_id'] ?? 0);
                 if ($customerUserId === 0 && $savedUser->id && !$savedUser->isGuest() && $savedUser->hasRole('mercato-customer') && (int) ($savedUser->mrc_customer_verified ?? 0) === 1) {
                     $customerUserId = (int) $savedUser->id;
                 }
                 $existingOwnerId = (int) ($page->mrc_customer_user_id ?? 0);
-                if (MercatoAccountPolicy::mergeConflict($existingOwnerId, $customerUserId)) throw new WireException($this->commerce->_('Order ownership conflict.'), 409);
-                if ($customerUserId > 0) $page->mrc_customer_user_id = $customerUserId;
+                if ($customerUserId > 0) {
+                    if (MercatoAccountPolicy::mergeConflict($existingOwnerId, $customerUserId)) {
+                        throw new WireException($this->commerce->_('Order ownership conflict.'), 409);
+                    }
+                    $page->mrc_customer_user_id = $customerUserId;
+                }
+            }
+
+            foreach ($this->getFieldMap() as $formKey => $fieldName) {
+                if ($fieldName !== 'mrc_customer_user_id' && isset($pending[$formKey]) && $page->template->hasField($fieldName)) {
+                    $page->set($fieldName, $pending[$formKey]);
+                }
+            }
+
+            if (isset($pending['mrc_items']) && $page->template->hasField('mrc_items')) {
+                $page->mrc_items = $pending['mrc_items'];
             }
 
             if ($page->template->hasField('mrc_payment_status')) {

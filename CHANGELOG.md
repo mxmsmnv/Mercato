@@ -7,6 +7,19 @@ ProcessWire module version integer: `100` = `1.0.0`, `110` = `1.1.0`, etc.
 
 ---
 
+## [1.9.1] - 2026-12-03
+
+### Added
+
+- Opt-in Stripe Bancontact for EUR orders through the existing Payment Element, and support for restricted Stripe live keys (`rk_live_…`).
+
+### Fixed
+
+- Accept Stripe webhook requests with or without the trailing slash while retaining signature verification.
+- Preserve claimed order ownership during administrative updates and show paid orders with adjusted inventory in the All and Active fulfilment queues.
+- Preserve legacy product variant data during migration and keep the atomic variant definition authoritative afterwards.
+- Search atomic variants by SKU and export current variant definitions in product CSVs.
+
 ## [1.9.0] - 2026-11-16
 
 ### Added

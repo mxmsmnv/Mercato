@@ -17,6 +17,28 @@ $profile=$service->profile($wire->user); $updated=$service->updateProfile($wire-
 $wire->users->setCurrentUser($super); $items=[['id'=>'account-fixture','product_id'=>999992,'title'=>'Account fixture','sku'=>'ACCOUNT-1','price'=>12,'quantity'=>1,'tax_rate'=>0,'product_type'=>'service','uid'=>'account-fixture']]; $order=$commerce->orderRepository()->savePendingOrder(['first_name'=>'Account','last_name'=>'Fixture','email'=>$email,'payment_status'=>MercatoPaymentStatus::PAID,'payment_complete'=>1,'mrc_items'=>json_encode($items),'mrc_total_amount'=>12,'mrc_currency'=>'USD','mrc_fulfilment_status'=>MercatoFulfilmentStatus::DELIVERED]); $order=$wire->pages->getById((int)$order->id,['cache'=>false])->first(); if((int)$order->mrc_customer_user_id!==0) throw new \RuntimeException('Guest order was linked without verification.');
 $wire->users->setCurrentUser($account); $claim=$api->requestAccountOrderClaim($nativeToken,['order_reference'=>(string)$order->mrc_invoice_number],'claim-native-'.bin2hex(random_bytes(4))); if(empty($claim['ok'])||($claim['message']??'')!==MercatoAccountPolicy::GENERIC_AUTH_MESSAGE) throw new \RuntimeException('Native eligible guest claim request failed or leaked enumeration state.'); $unknownClaim=$api->requestAccountOrderClaim($nativeToken,['order_reference'=>'UNKNOWN-'.bin2hex(random_bytes(4))],'claim-unknown-'.bin2hex(random_bytes(4))); if(($unknownClaim['message']??'')!==($claim['message']??'')) throw new \RuntimeException('Native guest claim response permits order enumeration.'); $order=$wire->pages->getById((int)$order->id,['cache'=>false])->first(); $claimData=json_decode((string)$order->mrc_customer_claim_details,true); if(!is_array($claimData)) throw new \RuntimeException('Claim proof was not stored.');
 $claimToken=''; $order->of(false); $claimToken=bin2hex(random_bytes(32)); $claimData['token_hash']=hash('sha256',$claimToken); $order->mrc_customer_claim_details=json_encode($claimData); $wire->users->setCurrentUser($super); $wire->pages->save($order); $wire->users->setCurrentUser($account); if(!$service->claimGuestOrder($account,$order,$claimToken) || !$service->ownsOrder($account,$order)) throw new \RuntimeException('Guest order claim/ownership failed.'); if($service->ownsOrder($super,$order)) throw new \RuntimeException('Non-owner accessed customer order.');
+$wire->users->setCurrentUser($super);
+$repository = $commerce->orderRepository();
+$paidUpdate = [
+    'mrc_order_page_id' => (int) $order->id,
+    'payment_status' => MercatoPaymentStatus::PAID,
+    'payment_complete' => 1,
+];
+foreach ([[], ['mrc_customer_user_id' => 0], ['mrc_customer_user_id' => (int) $account->id]] as $ownerInput) {
+    $repository->savePendingOrder($paidUpdate + $ownerInput);
+    $order = $wire->pages->getById((int) $order->id, ['cache' => false])->first();
+    if (!$service->ownsOrder($account, $order)) throw new \RuntimeException('Admin save changed the claimed owner.');
+}
+$ownershipConflict = false;
+try {
+    $repository->savePendingOrder($paidUpdate + ['mrc_customer_user_id' => (int) $super->id]);
+} catch (WireException $e) {
+    $ownershipConflict = $e->getCode() === 409;
+}
+if (!$ownershipConflict) throw new \RuntimeException('An explicit different owner was allowed to replace the claimed owner.');
+$order = $wire->pages->getById((int) $order->id, ['cache' => false])->first();
+if (!$service->ownsOrder($account, $order)) throw new \RuntimeException('A rejected update changed the claimed owner.');
+$wire->users->setCurrentUser($account);
 $nativeOrders=$api->accountOrders($nativeToken,['page'=>1,'limit'=>10]); if(empty($nativeOrders['data'])||!str_starts_with((string)($nativeOrders['data'][0]['id']??''),'aord_')) throw new \RuntimeException('Native owned order history failed.'); $nativeExport=$api->accountExport($nativeToken); if(($nativeExport['format']??'')!=='mercato-privacy-export-v1'||($nativeExport['subject']['email']??'')!==$email||count($nativeExport['categories']['orders']??[])!==1) throw new \RuntimeException('Authenticated native privacy export failed.'); $api->logoutAccount($nativeToken); $revoked=false; try{$api->accountProfile($nativeToken);}catch(MercatoHeadlessApiException $e){$revoked=$e->httpStatus===401;} if(!$revoked) throw new \RuntimeException('Native logout did not revoke the account token.');
 $commerce->set('customer_accounts_mode','disabled'); $blocked=false; try{$service->register('disabled-'.$email,$password);}catch(WireException $e){$blocked=$e->getCode()===403;} if(!$blocked) throw new \RuntimeException('Disabled account mode accepted registration.');
 $commerce->set('customer_accounts_mode',$originalMode); $commerce->set('notification_sender_email',$originalSender); $wire->users->setCurrentUser($super); $wire->set('page',$wire->pages->get('/')); $account->of(false); $wire->users->delete($account); echo "Mercato customer account integration tests passed; fixture order {$order->id}.\n";
